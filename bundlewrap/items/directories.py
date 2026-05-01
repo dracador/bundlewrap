@@ -166,30 +166,57 @@ class Directory(Item):
             self._fix_owner(status)
 
     def _get_paths_to_purge(self):
+        # Build two lookup structures from self.node.items so the
+        # per-path check below is O(1) instead of O(items). The naive
+        # implementation walked all node items and built two formatted
+        # strings per item for every path returned by find.
+        #
+        # managed_ids holds every directory/file/symlink item id, so an
+        # exact "is this path managed by an item" check is one lookup.
+        #
+        # managed_parent_dirs holds every strict ancestor directory of
+        # those item paths, so "does any managed item live below this
+        # path?" is also one lookup. We only consider directory/file/
+        # symlink items here -- non-path-based item types cannot live
+        # below a real filesystem directory.
+        managed_ids = set()
+        managed_parent_dirs = set()
+        for item in self.node.items:
+            type_part, sep, path = item.id.partition(':')
+            if not sep or type_part not in ('directory', 'file', 'symlink'):
+                continue
+            managed_ids.add(item.id)
+            if not path.startswith('/'):
+                continue
+            current = path
+            while current != '/':
+                slash = current.rfind('/')
+                parent = '/' if slash <= 0 else current[:slash]
+                managed_parent_dirs.add(parent)
+                current = parent
+
         result = self.run("find {} -maxdepth 1 -print0".format(quote(self.name)))
         for line in result.stdout.split(b"\0"):
             line = line.decode('utf-8')
-            for item_type in ('directory', 'file', 'symlink'):
-                for item in self.node.items:
-                    if (
-                        item.id == "{}:{}".format(item_type, line) or
-                        item.id.startswith("{}:{}/".format(item_type, line))
-                    ):
-                        break
-                else:
-                    continue
-                break
-            else:
-                # this file or directory is not managed
-                io.debug((
-                    "found unmanaged path below {dirpath} on {node}, "
-                    "marking for removal: {path}"
-                ).format(
-                    dirpath=self.name,
-                    node=self.node.name,
-                    path=line,
-                ))
-                yield line
+            if not line:
+                continue
+            if (
+                f"directory:{line}" in managed_ids
+                or f"file:{line}" in managed_ids
+                or f"symlink:{line}" in managed_ids
+                or line in managed_parent_dirs
+            ):
+                continue
+            # this file or directory is not managed
+            io.debug((
+                "found unmanaged path below {dirpath} on {node}, "
+                "marking for removal: {path}"
+            ).format(
+                dirpath=self.name,
+                node=self.node.name,
+                path=line,
+            ))
+            yield line
 
     def get_auto_attrs(self, items):
         deps = set()
