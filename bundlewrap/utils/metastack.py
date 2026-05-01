@@ -5,6 +5,10 @@ from .dicts import ATOMIC_TYPES, map_dict_keys, merge_dict
 
 UNMERGEABLE = tuple(METADATA_TYPES) + tuple(ATOMIC_TYPES.values())
 
+# Sentinel stored in the get() cache when a path resolved to
+# MetadataUnavailable, so we can re-raise without recomputing.
+_CACHE_MISS = object()
+
 
 class Metastack:
     """
@@ -23,18 +27,35 @@ class Metastack:
             {},  # defaults
         )
         self._cached_partitions = {}
+        # Memoizes the merged result of get(path) until any layer or
+        # pre-merged partition changes. Cleared on every set_layer,
+        # pop_layer, and cache_partition so a stale entry can never
+        # outlive its source data.
+        self._get_cache = {}
 
     def get(self, path):
         """
         Get the value at the given path, merging all layers together.
         """
+        if not isinstance(path, tuple):
+            path = tuple(path)
+
+        try:
+            cached = self._get_cache[path]
+        except KeyError:
+            pass
+        else:
+            if cached is _CACHE_MISS:
+                raise MetadataUnavailable(path)
+            return deepcopy_metadata(cached)
+
         result = None
         undef = True
 
         for part_index, partition in enumerate(self._partitions):
             # prefer cached partitions if available
             partition = self._cached_partitions.get(part_index, partition)
-            for layer in reversed(list(partition.values())):
+            for layer in reversed(partition.values()):
                 try:
                     value = value_at_key_path(layer, path)
                 except MetadataUnavailable:
@@ -44,6 +65,7 @@ class Metastack:
                         # First time we see anything. If we can't merge
                         # it anyway, then return early.
                         if isinstance(value, UNMERGEABLE):
+                            self._get_cache[path] = value
                             return deepcopy_metadata(value)
                         result = {'data': value}
                         undef = False
@@ -51,9 +73,12 @@ class Metastack:
                         result = merge_dict({'data': value}, result)
 
         if undef:
+            self._get_cache[path] = _CACHE_MISS
             raise MetadataUnavailable(path)
         else:
-            return deepcopy_metadata(result['data'])
+            merged = result['data']
+            self._get_cache[path] = merged
+            return deepcopy_metadata(merged)
 
     def as_dict(self, partitions=None):
         final_dict = {}
@@ -86,6 +111,7 @@ class Metastack:
         return blame
 
     def pop_layer(self, partition_index, identifier):
+        self._get_cache.clear()
         try:
             return self._partitions[partition_index].pop(identifier)
         except (KeyError, IndexError):
@@ -93,9 +119,11 @@ class Metastack:
 
     def set_layer(self, partition_index, identifier, new_layer):
         validate_metadata(new_layer)
+        self._get_cache.clear()
         self._partitions[partition_index][identifier] = new_layer
 
     def cache_partition(self, partition_index):
+        self._get_cache.clear()
         self._cached_partitions[partition_index] = {
             'merged layers': self.as_dict(partitions=[partition_index]),
         }
