@@ -501,24 +501,20 @@ def set_key_at_path(d, path, value):
 
 def value_at_key_path(dict_obj, path):
     """
-    Given the list of keys in `path`, recursively traverse `dict_obj`
-    and return whatever is found at the end of that path.
+    Given the list of keys in `path`, traverse `dict_obj` and return
+    whatever is found at the end of that path.
 
     E.g.:
 
     >>> value_at_key_path({'foo': {'bar': 5}}, ['foo', 'bar'])
     5
     """
-    if not path:
-        return dict_obj
-    else:
+    last_index = len(path) - 1
+    for index, key in enumerate(path):
         try:
-            nested_dict = dict_obj[path[0]]
+            dict_obj = dict_obj[key]
         except KeyError:
             raise MetadataUnavailable(path)
-
-        remaining_path = path[1:]
-        if remaining_path and not isinstance(nested_dict, dict):
+        if index < last_index and not isinstance(dict_obj, dict):
             raise MetadataUnavailable(path)
-        else:
-            return value_at_key_path(nested_dict, remaining_path)
+    return dict_obj

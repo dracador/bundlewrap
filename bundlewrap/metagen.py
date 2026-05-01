@@ -58,7 +58,6 @@ class PathSet:
     """
 
     def __init__(self, paths=()):
-        self._covers_cache = {}
         self._paths = set()
         for path in paths:
             self.add(path)
@@ -76,10 +75,11 @@ class PathSet:
     def add(self, new_path):
         if self.covers(new_path):
             return False
-        for existing_path in self._paths.copy():
-            if list_starts_with(existing_path, new_path):
-                self._paths.remove(existing_path)
-        self._covers_cache = {}
+        # Drop any existing paths that new_path now covers.
+        for existing_path in [
+            p for p in self._paths if list_starts_with(p, new_path)
+        ]:
+            self._paths.remove(existing_path)
         self._paths.add(new_path)
         return True
 
@@ -87,16 +87,13 @@ class PathSet:
         """
         Returns True if the given path is already included.
         """
-        try:
-            return self._covers_cache[candidate_path]
-        except KeyError:
-            result = False
-            for existing_path in self._paths:
-                if list_starts_with(candidate_path, existing_path):
-                    result = True
-                    break
-            self._covers_cache[candidate_path] = result
-            return result
+        # Any prefix of candidate_path that's in the set means it's covered.
+        # Set membership is O(1), so this is O(depth) instead of O(|paths|).
+        paths = self._paths
+        for i in range(len(candidate_path) + 1):
+            if candidate_path[:i] in paths:
+                return True
+        return False
 
 
 class NodeMetadataProxy:

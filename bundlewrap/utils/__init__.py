@@ -302,12 +302,7 @@ def list_starts_with(list_a, list_b):
     """
     Returns True if list_a starts with list_b.
     """
-    list_a = tuple(list_a)
-    list_b = tuple(list_b)
-    try:
-        return list_a[:len(list_b)] == list_b
-    except IndexError:
-        return False
+    return list_a[:len(list_b)] == list_b
 
 
 def names(obj_list):
