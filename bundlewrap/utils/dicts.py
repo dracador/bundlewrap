@@ -509,12 +509,15 @@ def value_at_key_path(dict_obj, path):
     >>> value_at_key_path({'foo': {'bar': 5}}, ['foo', 'bar'])
     5
     """
-    last_index = len(path) - 1
-    for index, key in enumerate(path):
-        try:
+    # Most calls hit this fast path -- empty path is by far the dominant
+    # case in profiling, so any extra work here costs everywhere.
+    if not path:
+        return dict_obj
+    try:
+        for key in path[:-1]:
             dict_obj = dict_obj[key]
-        except KeyError:
-            raise MetadataUnavailable(path)
-        if index < last_index and not isinstance(dict_obj, dict):
-            raise MetadataUnavailable(path)
-    return dict_obj
+            if not isinstance(dict_obj, dict):
+                raise MetadataUnavailable(path)
+        return dict_obj[path[-1]]
+    except KeyError:
+        raise MetadataUnavailable(path)
