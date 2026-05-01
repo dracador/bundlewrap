@@ -1,5 +1,3 @@
-from contextlib import suppress
-
 from .exceptions import BundleError, ItemDependencyError, NoSuchItem
 from .items import ALLOWED_ITEM_AUTO_ATTRIBUTES, Item
 from .items.actions import Action
@@ -441,6 +439,23 @@ def _add_inherited_tags(items, bundles):
                         tags_added = True
 
 
+def _build_dependents_index(items):
+    """
+    For each item, records the items that have this item in their
+    ._deps in ._dependents. Used by remove_dep_from_items and
+    remove_item_dependents to avoid scanning the full item set on every
+    item completion -- with N items, the naive scan was O(N) per call
+    and O(N^2) over the run.
+
+    Must be called after every helper that mutates _deps has run.
+    """
+    for item in items:
+        item._dependents = set()
+    for item in items:
+        for dep in item._deps:
+            dep._dependents.add(item)
+
+
 @io.job_wrapper(_("{}  processing dependencies").format(bold("{0.name}")))
 def prepare_dependencies(node):
     """
@@ -462,6 +477,7 @@ def prepare_dependencies(node):
     _inject_preceded_by_dependencies(items)
     _flatten_dependencies(items)
     _add_incoming_needs(items)
+    _build_dependents_index(items)
 
     return items
 
@@ -471,9 +487,12 @@ def remove_dep_from_items(items, dep):
     Removes the given item id (dep) from the temporary list of
     dependencies of all items in the given list.
     """
-    for item in items:
-        with suppress(KeyError):
-            item._deps.remove(dep)
+    # Touch only the items that actually depended on `dep` rather than
+    # scanning the whole queue. Items already removed from the queue
+    # may also have their _deps mutated, but their _deps is no longer
+    # consulted so the mutation is benign.
+    for dependent in dep._dependents:
+        dependent._deps.discard(dep)
     return items
 
 
@@ -482,11 +501,16 @@ def remove_item_dependents(items, dep_item):
     Removes the items depending on the given item from the list of items.
     """
     removed_items = set()
-    for item in items:
-        if dep_item in item._deps_needs | item._deps_needed_by:
-            removed_items.add(item)
-        with suppress(KeyError):
-            item._deps.remove(dep_item)
+    for dependent in dep_item._dependents:
+        dependent._deps.discard(dep_item)
+        if (
+            dependent in items
+            and (
+                dep_item in dependent._deps_needs
+                or dep_item in dependent._deps_needed_by
+            )
+        ):
+            removed_items.add(dependent)
 
     for item in removed_items:
         items.remove(item)
