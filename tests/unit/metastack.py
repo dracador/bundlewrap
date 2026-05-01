@@ -196,6 +196,60 @@ def test_pop_layer():
     assert stack.pop_layer(47, 'unknown') == {}
 
 
+def test_get_subpath_after_layer_added():
+    # Reading a path warms whatever caching may exist; a later set_layer
+    # that touches an ancestor or a sibling sub-path must still produce a
+    # fresh result on re-read.
+    stack = Metastack()
+    stack.set_layer(0, 'base', {'foo': {'bar': 1}})
+    assert stack.get(('foo', 'bar')) == 1
+    assert stack.get(('foo',)) == {'bar': 1}
+    stack.set_layer(0, 'overlay', {'foo': {'bar': 2}})
+    assert stack.get(('foo', 'bar')) == 2
+    assert stack.get(('foo',)) == {'bar': 2}
+
+
+def test_get_after_unavailable_then_added():
+    # A path that raised MetadataUnavailable must become resolvable once
+    # a layer provides it -- a negative result must not be cached past
+    # the next set_layer.
+    stack = Metastack()
+    stack.set_layer(0, 'base', {'foo': 1})
+    with raises(MetadataUnavailable):
+        stack.get(('bar',))
+    stack.set_layer(0, 'overlay', {'bar': 2})
+    assert stack.get(('bar',)) == 2
+
+
+def test_get_after_cache_partition():
+    # cache_partition pre-merges the partition's layers; reads must
+    # remain correct both before and after that pre-merge.
+    stack = Metastack()
+    stack.set_layer(0, 'base', {'foo': 1})
+    stack.set_layer(0, 'overlay', {'bar': 2})
+    assert stack.get(('foo',)) == 1
+    assert stack.get(('bar',)) == 2
+    stack.cache_partition(0)
+    assert stack.get(('foo',)) == 1
+    assert stack.get(('bar',)) == 2
+
+
+def test_get_across_reactor_lifecycle():
+    # Mirrors what metagen does to partition 1 during reactor
+    # convergence: warm a read, pop the reactor's layer, read again,
+    # then re-set with a different value. Partition 2 (defaults) sits
+    # below reactors in precedence, so a popped reactor falls back to
+    # the default.
+    stack = Metastack()
+    stack.set_layer(2, 'default', {'foo': 1})
+    stack.set_layer(1, 'reactor_a', {'foo': 99})
+    assert stack.get(('foo',)) == 99
+    stack.pop_layer(1, 'reactor_a')
+    assert stack.get(('foo',)) == 1
+    stack.set_layer(1, 'reactor_a', {'foo': 42})
+    assert stack.get(('foo',)) == 42
+
+
 def test_as_dict():
     stack = Metastack()
     stack.set_layer(0, 'base', {
