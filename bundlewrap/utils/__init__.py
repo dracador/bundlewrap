@@ -22,37 +22,67 @@ STDERR_WRITER = getwriter('utf-8')(stderr.buffer)
 STDOUT_WRITER = getwriter('utf-8')(stdout.buffer)
 
 
-def cached_property(prop, convert_to=None):
+class cached_property:
     """
-    A replacement for the property decorator that will only compute the
-    attribute's value on the first call and serve a cached copy from
-    then on.
+    Descriptor like property() but caches the value on the instance
+    after first computation. The cached value lives in instance.__dict__
+    under the attribute's own name, so subsequent accesses skip the
+    descriptor entirely (Python finds the entry in __dict__ before
+    consulting non-data descriptors). For hot properties accessed
+    millions of times this is roughly an order of magnitude faster than
+    routing through a property/dict-lookup wrapper on every call.
+
+    Behaviour preserved from the previous function-based implementation:
+
+    - Generators returned by the wrapped function are materialized to a
+      tuple before caching.
+    - DontCache returns the embedded value WITHOUT caching, so the
+      caller's next access recomputes.
+    - AttributeError raised from inside the function is re-wrapped as a
+      plain Exception, because Python's __getattr__ fallback would
+      otherwise swallow the original traceback.
+    - convert_to= lets cached_property_set transform the value into a
+      set before caching.
+
+    To bust a cached value (force recomputation), delete the attribute:
+        del self.<name>            # works on either kind of descriptor
+        del self.__dict__['<name>'] # equivalent, skips lookup overhead
+
+    For descriptors installed via setattr() after class creation,
+    Python does not invoke __set_name__ automatically. Call
+    descriptor.__set_name__(cls, name) yourself, or set
+    descriptor.attrname directly, before the descriptor is used.
     """
-    def cache_wrapper(self):
-        if not hasattr(self, "_cache"):
-            self._cache = {}
-        if prop.__name__ not in self._cache:
-            try:
-                return_value = prop(self)
-                if isgenerator(return_value):
-                    return_value = tuple(return_value)
-            except DontCache as exc:
-                return exc.obj
-            except AttributeError as exc:
-                # It's bad to raise an AttributeError from a property
-                # since this will cause Python to try and use
-                # __getattr__, thinking the property doesn't exist. The
-                # original exception gets swallowed by this process,
-                # which leads to entriely unhelpful tracebacks.
-                # To prevent this, we wrap AttributeErrors in a generic
-                # Exception.
-                raise Exception("AttributeError in property, see above") from exc
-            else:
-                if convert_to:
-                    return_value = convert_to(return_value)
-                self._cache[prop.__name__] = return_value
-        return self._cache[prop.__name__]
-    return property(cache_wrapper)
+
+    def __init__(self, func, convert_to=None):
+        self.func = func
+        self.convert_to = convert_to
+        # Fallback used when __set_name__ never fires (e.g. setattr
+        # after class creation).
+        self.attrname = func.__name__
+        self.__doc__ = func.__doc__
+
+    def __set_name__(self, owner, name):
+        self.attrname = name
+
+    def __get__(self, instance, owner=None):
+        if instance is None:
+            return self
+        try:
+            value = self.func(instance)
+            if isgenerator(value):
+                value = tuple(value)
+        except DontCache as exc:
+            return exc.obj
+        except AttributeError as exc:
+            # AttributeError raised from inside a property triggers
+            # Python's __getattr__ fallback, swallowing the original
+            # exception. Wrap to keep the traceback useful.
+            raise Exception("AttributeError in property, see above") from exc
+        if self.convert_to is not None:
+            value = self.convert_to(value)
+        instance.__dict__[self.attrname] = value
+        return value
 
 
 def cached_property_set(prop):

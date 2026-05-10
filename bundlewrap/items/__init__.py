@@ -785,7 +785,7 @@ class Item:
             node=bold(self.node.name),
         )):
             if not cached:
-                del self._cache['cached_actual_state']
+                self.__dict__.pop('cached_actual_state', None)
             return ItemStatus(self.cached_expected_state, self.cached_actual_state)
 
     def hash(self):

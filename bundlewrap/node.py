@@ -1085,11 +1085,18 @@ def build_attr_property(attr, default):
             source=attr_source,
         ))
         return attr_value
-    method.__name__ = "_group_attr_{}".format(attr)  # required for cached_property
+    method.__name__ = "_group_attr_{}".format(attr)
     return cached_property(method)
 
 for attr, default in GROUP_ATTR_DEFAULTS.items():
-    setattr(Node, attr, build_attr_property(attr, default))
+    descriptor = build_attr_property(attr, default)
+    # __set_name__ doesn't fire for setattr after class creation;
+    # without this, the descriptor would cache under the func's
+    # __name__ ("_group_attr_<attr>") instead of the actual attribute
+    # name on Node ("hostname", "username", ...), so the cache would
+    # be invisible to subsequent attribute reads.
+    descriptor.__set_name__(Node, attr)
+    setattr(Node, attr, descriptor)
 
 
 def verify_items(
